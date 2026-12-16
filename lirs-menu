@@ -1,0 +1,787 @@
+--[[
+    ╔═══════════════════════════════════════════════╗
+    ║              LIR'S MENU  v2.0                 ║
+    ║   Sintonia RP — SafeHub (anti-kick + ESP)     ║
+    ╚═══════════════════════════════════════════════╝
+    Executores alvo: Solara, Xeno, Delta, Arceus X Neo/V5, Fluxus
+    Requer: Drawing, task.wait.  Recomendado: getrawmetatable + hookfunction.
+]]
+
+if _G.__LIRS_MENU_CLEANUP then pcall(_G.__LIRS_MENU_CLEANUP) end
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LogService = game:GetService("LogService")
+
+-- ════════════════════════════════════════════════
+-- 1. CAPACIDADES DO EXECUTOR
+-- ════════════════════════════════════════════════
+local Cap = {
+    Drawing       = (type(Drawing) == "table" and type(Drawing.new) == "function"),
+    HookFunction  = (type(hookfunction) == "function"),
+    GetRawMeta    = (type(getrawmetatable) == "function"),
+    SetReadOnly   = (type(setreadonly) == "function"),
+    NewCClosure   = (type(newcclosure) == "function"),
+    GetNamecall   = (type(getnamecallmethod) == "function"),
+    GetHui        = (type(gethui) == "function"),
+    Identify      = (type(identifyexecutor) == "function") and identifyexecutor() or "Unknown",
+}
+
+local function safe(fn, ...)
+    local ok, res = pcall(fn, ...)
+    return ok, res
+end
+
+if not Cap.Drawing then
+    warn("[LIR'S MENU] Drawing indisponível — UI não pode ser renderizada.")
+    return
+end
+
+-- ════════════════════════════════════════════════
+-- 2. CONFIGURAÇÃO
+-- ════════════════════════════════════════════════
+local Config = {
+    ESP_Enabled        = true,
+    ESP_Box            = true,
+    ESP_Name           = true,
+    ESP_Distance       = true,
+    ESP_Health         = true,
+    ESP_Tracer         = false,
+    ESP_MaxDistance    = 2000,
+    SilentAim_Enabled  = false,
+    SilentAim_FOV      = 120,
+    Triggerbot_Enabled = false,
+    Triggerbot_Delay   = 0.08,
+    Speed_Enabled      = false,
+    Speed_Value        = 32,
+    KickGuard          = true,
+    LogFilter          = true,
+    BackpackRename     = true,
+    BackpackName       = "LIRK DEV",
+}
+
+-- ════════════════════════════════════════════════
+-- 3. TEMA
+-- ════════════════════════════════════════════════
+local Theme = {
+    Window     = Color3.fromRGB(16, 16, 22),
+    TitleBar   = Color3.fromRGB(10, 10, 14),
+    Sidebar    = Color3.fromRGB(20, 20, 28),
+    Content    = Color3.fromRGB(16, 16, 22),
+    Accent     = Color3.fromRGB(147, 112, 219),
+    AccentDim  = Color3.fromRGB(100, 75, 150),
+    Text       = Color3.fromRGB(240, 240, 245),
+    TextDim    = Color3.fromRGB(150, 150, 165),
+    Border     = Color3.fromRGB(38, 38, 50),
+    ToggleOff  = Color3.fromRGB(55, 55, 70),
+    Danger     = Color3.fromRGB(220, 80, 80),
+}
+
+-- ════════════════════════════════════════════════
+-- 4. KICK GUARD + LOG FILTER
+-- ════════════════════════════════════════════════
+local KickGuardState = { Active = false }
+
+local function initKickGuard()
+    if not Config.KickGuard then return end
+    if not Cap.GetRawMeta or not Cap.NewCClosure then
+        warn("[LIR'S MENU] KickGuard: sem getrawmetatable/newcclosure.")
+        return
+    end
+    local ok, mt = safe(getrawmetatable, game)
+    if not ok or type(mt) ~= "table" then return end
+    if Cap.SetReadOnly then safe(setreadonly, mt, false) end
+    local oldNamecall = mt.__namecall
+    if type(oldNamecall) ~= "function" then
+        if Cap.SetReadOnly then safe(setreadonly, mt, true) end
+        return
+    end
+    mt.__namecall = newcclosure(function(self, ...)
+        local method = Cap.GetNamecall and getnamecallmethod() or nil
+        if (method == "Kick" or method == "kick") and self == LocalPlayer then
+            return nil
+        end
+        return oldNamecall(self, ...)
+    end)
+    if Cap.SetReadOnly then safe(setreadonly, mt, true) end
+    KickGuardState.Active = true
+end
+
+local function initLogFilter()
+    if not Config.LogFilter or not Cap.HookFunction then return end
+    safe(hookfunction, LogService.MessageOut, function(msg, msgType)
+        if type(msg) == "string" then
+            local low = msg:lower()
+            if low:find("kick") or low:find("ban") or low:find("exploit") or low:find("cheat") then
+                return
+            end
+        end
+        return LogService.MessageOut
+    end)
+end
+
+-- ════════════════════════════════════════════════
+-- 5. RENAME DA MOCHILA → LIRK DEV
+-- ════════════════════════════════════════════════
+local function renameBackpackIn(container)
+    if not container then return end
+    for _, d in ipairs(container:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            local t = d.Text or ""
+            local low = t:lower()
+            if low:find("mochila") or low:find("backpack")
+               or low:find("inventário") or low:find("inventario")
+               or low:find("inventory") then
+                pcall(function() d.Text = Config.BackpackName end)
+            end
+        end
+    end
+end
+
+local function renameBackpack()
+    if not Config.BackpackRename then return end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then renameBackpackIn(pg) end
+    if Cap.GetHui then
+        local ok, hui = pcall(gethui)
+        if ok and hui then renameBackpackIn(hui) end
+    else
+        pcall(function()
+            renameBackpackIn(game:GetService("CoreGui"))
+        end)
+    end
+end
+
+-- ════════════════════════════════════════════════
+-- 6. ESP
+-- ════════════════════════════════════════════════
+local ESP = { Objects = {} }
+
+local function createESP(player)
+    if ESP.Objects[player] then return end
+    local box = Drawing.new("Square")
+    box.Thickness = 1.5
+    box.Filled = false
+    box.Color = Theme.Accent
+    box.Visible = false
+
+    local name = Drawing.new("Text")
+    name.Size = 14
+    name.Center = true
+    name.Outline = true
+    name.Color = Color3.fromRGB(255, 255, 255)
+    name.Visible = false
+
+    local dist = Drawing.new("Text")
+    dist.Size = 12
+    dist.Center = true
+    dist.Outline = true
+    dist.Color = Color3.fromRGB(190, 190, 200)
+    dist.Visible = false
+
+    local hp = Drawing.new("Text")
+    hp.Size = 12
+    hp.Center = true
+    hp.Outline = true
+    hp.Color = Color3.fromRGB(255, 100, 100)
+    hp.Visible = false
+
+    local tracer = Drawing.new("Line")
+    tracer.Thickness = 1
+    tracer.Color = Theme.Accent
+    tracer.Visible = false
+
+    local healthBar = Drawing.new("Square")
+    healthBar.Size = Vector2.new(3, 40)
+    healthBar.Filled = true
+    healthBar.Color = Color3.fromRGB(80, 220, 120)
+    healthBar.Visible = false
+
+    ESP.Objects[player] = {
+        box = box, name = name, dist = dist, hp = hp,
+        tracer = tracer, healthBar = healthBar,
+    }
+end
+
+local function removeESP(player)
+    local o = ESP.Objects[player]
+    if not o then return end
+    for _, obj in pairs(o) do
+        if obj and obj.Remove then pcall(function() obj:Remove() end) end
+    end
+    ESP.Objects[player] = nil
+end
+
+local function updateESP()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local camPos = camera.CFrame.Position
+    local vp = camera.ViewportSize
+
+    for _, player in pairs(Players:GetPlayers()) do
+        local isSelf = (player == LocalPlayer)
+        local char = player.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        local show = (not isSelf) and hrp and hum and hum.Health > 0
+        if show then
+            local d = (hrp.Position - camPos).Magnitude
+            if d > Config.ESP_MaxDistance then show = false end
+        end
+
+        if not show then
+            if ESP.Objects[player] then
+                for _, obj in pairs(ESP.Objects[player]) do
+                    if obj then obj.Visible = false end
+                end
+            end
+        else
+            if not ESP.Objects[player] then createESP(player) end
+            local o = ESP.Objects[player]
+            local pos, onScreen = camera:WorldToViewportPoint(hrp.Position)
+
+            if onScreen then
+                local head = camera:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.5, 0))
+                local feet = camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 2.5, 0))
+                local h = math.abs(head.Y - feet.Y)
+                local w = h * 0.55
+                local x = pos.X - w / 2
+                local y = head.Y
+
+                o.box.Visible = Config.ESP_Box
+                if Config.ESP_Box then
+                    o.box.Size = Vector2.new(w, h)
+                    o.box.Position = Vector2.new(x, y)
+                end
+
+                o.name.Visible = Config.ESP_Name
+                if Config.ESP_Name then
+                    o.name.Text = player.DisplayName or player.Name
+                    o.name.Position = Vector2.new(pos.X, y - 18)
+                end
+
+                o.dist.Visible = Config.ESP_Distance
+                if Config.ESP_Distance then
+                    o.dist.Text = string.format("%dm", math.floor((hrp.Position - camPos).Magnitude))
+                    o.dist.Position = Vector2.new(pos.X, y + h + 4)
+                end
+
+                o.hp.Visible = Config.ESP_Health
+                if Config.ESP_Health then
+                    o.hp.Text = string.format("%d HP", math.floor(hum.Health))
+                    o.hp.Position = Vector2.new(pos.X, y + h + 16)
+                end
+
+                o.tracer.Visible = Config.ESP_Tracer
+                if Config.ESP_Tracer then
+                    o.tracer.From = Vector2.new(vp.X / 2, vp.Y)
+                    o.tracer.To = Vector2.new(pos.X, y + h / 2)
+                end
+
+                o.healthBar.Visible = Config.ESP_Health
+                if Config.ESP_Health then
+                    local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                    o.healthBar.Size = Vector2.new(3, h * frac)
+                    o.healthBar.Position = Vector2.new(x - 6, y + h - h * frac)
+                end
+            else
+                for _, obj in pairs(o) do
+                    if obj then obj.Visible = false end
+                end
+            end
+        end
+    end
+end
+
+-- ════════════════════════════════════════════════
+-- 7. SILENT AIM
+-- ════════════════════════════════════════════════
+local function initSilentAim()
+    if not Cap.GetRawMeta or not Cap.NewCClosure then return end
+    local ok, mt = safe(getrawmetatable, game)
+    if not ok or type(mt) ~= "table" then return end
+    if Cap.SetReadOnly then safe(setreadonly, mt, false) end
+    local old = mt.__namecall
+    if type(old) ~= "function" then
+        if Cap.SetReadOnly then safe(setreadonly, mt, true) end
+        return
+    end
+    mt.__namecall = newcclosure(function(self, ...)
+        local method = Cap.GetNamecall and getnamecallmethod() or nil
+        if Config.SilentAim_Enabled and (method == "Fire" or method == "InvokeServer") then
+            local camera = workspace.CurrentCamera
+            if camera then
+                local vp = camera.ViewportSize
+                local center = Vector2.new(vp.X / 2, vp.Y / 2)
+                local best, bestDist = nil, Config.SilentAim_FOV
+                for _, p in pairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer and p.Character then
+                        local h = p.Character:FindFirstChild("Head")
+                        if h then
+                            local pos, onScreen = camera:WorldToViewportPoint(h.Position)
+                            if onScreen then
+                                local d = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                                if d < bestDist then
+                                    bestDist = d
+                                    best = h
+                                end
+                            end
+                        end
+                    end
+                end
+                if best then
+                    local args = { ... }
+                    if #args >= 1 and typeof(args[1]) == "Vector3" then
+                        args[1] = best.Position
+                    end
+                    return old(self, table.unpack(args))
+                end
+            end
+        end
+        return old(self, ...)
+    end)
+    if Cap.SetReadOnly then safe(setreadonly, mt, true) end
+end
+
+-- ════════════════════════════════════════════════
+-- 8. TRIGGERBOT
+-- ════════════════════════════════════════════════
+local function startTriggerbot()
+    task.spawn(function()
+        while true do
+            task.wait(Config.Triggerbot_Delay)
+            if Config.Triggerbot_Enabled then
+                local camera = workspace.CurrentCamera
+                if camera then
+                    local vp = camera.ViewportSize
+                    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+                    for _, p in pairs(Players:GetPlayers()) do
+                        if p ~= LocalPlayer and p.Character then
+                            local h = p.Character:FindFirstChild("Head")
+                            if h then
+                                local pos, onScreen = camera:WorldToViewportPoint(h.Position)
+                                if onScreen and (Vector2.new(pos.X, pos.Y) - center).Magnitude < 18 then
+                                    local char = LocalPlayer.Character
+                                    local tool = char and char:FindFirstChildOfClass("Tool")
+                                    if tool then pcall(function() tool:Activate() end) end
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+-- ════════════════════════════════════════════════
+-- 9. SPEED
+-- ════════════════════════════════════════════════
+local function updateSpeed()
+    if not Config.Speed_Enabled then return end
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.WalkSpeed ~= Config.Speed_Value then
+        hum.WalkSpeed = Config.Speed_Value
+    end
+end
+
+-- ════════════════════════════════════════════════
+-- 10. UI — LIR'S MENU
+-- ════════════════════════════════════════════════
+local UI = {
+    X = 120, Y = 100,
+    W = 540, H = 440,
+    TitleH = 34,
+    SidebarW = 130,
+    Dragging = false,
+    DragOff = Vector2.new(0, 0),
+    DragSlider = nil,
+    Tabs = {},
+    TabIndex = 1,
+    Controls = {},
+    All = {},
+    Closed = false,
+}
+
+local function track(obj)
+    table.insert(UI.All, obj)
+    return obj
+end
+
+local W_BG, W_TITLEBAR, W_TITLE, W_CLOSEBG, W_CLOSETXT
+local W_SIDEBAR, W_CONTENT, W_FOOTER, W_FOOTERTXT
+
+local TAB_DEFS = {"Visual", "Combat", "Movement", "Misc"}
+
+local function buildBase()
+    W_BG = track(Drawing.new("Square"))
+    W_BG.Size = Vector2.new(UI.W, UI.H)
+    W_BG.Color = Theme.Window
+    W_BG.Filled = true
+    W_BG.Visible = true
+
+    W_TITLEBAR = track(Drawing.new("Square"))
+    W_TITLEBAR.Size = Vector2.new(UI.W, UI.TitleH)
+    W_TITLEBAR.Color = Theme.TitleBar
+    W_TITLEBAR.Filled = true
+    W_TITLEBAR.Visible = true
+
+    W_TITLE = track(Drawing.new("Text"))
+    W_TITLE.Text = "LIR'S MENU"
+    W_TITLE.Size = 15
+    W_TITLE.Color = Theme.Text
+    W_TITLE.Outline = true
+    W_TITLE.Visible = true
+
+    W_CLOSEBG = track(Drawing.new("Square"))
+    W_CLOSEBG.Size = Vector2.new(24, 24)
+    W_CLOSEBG.Color = Theme.TitleBar
+    W_CLOSEBG.Filled = true
+    W_CLOSEBG.Visible = true
+
+    W_CLOSETXT = track(Drawing.new("Text"))
+    W_CLOSETXT.Text = "X"
+    W_CLOSETXT.Size = 16
+    W_CLOSETXT.Color = Theme.Danger
+    W_CLOSETXT.Outline = true
+    W_CLOSETXT.Visible = true
+
+    W_SIDEBAR = track(Drawing.new("Square"))
+    W_SIDEBAR.Size = Vector2.new(UI.SidebarW, UI.H - UI.TitleH)
+    W_SIDEBAR.Color = Theme.Sidebar
+    W_SIDEBAR.Filled = true
+    W_SIDEBAR.Visible = true
+
+    W_CONTENT = track(Drawing.new("Square"))
+    W_CONTENT.Size = Vector2.new(UI.W - UI.SidebarW, UI.H - UI.TitleH)
+    W_CONTENT.Color = Theme.Content
+    W_CONTENT.Filled = true
+    W_CONTENT.Visible = true
+
+    W_FOOTER = track(Drawing.new("Square"))
+    W_FOOTER.Size = Vector2.new(UI.W - UI.SidebarW, 20)
+    W_FOOTER.Color = Theme.TitleBar
+    W_FOOTER.Filled = true
+    W_FOOTER.Visible = true
+
+    W_FOOTERTXT = track(Drawing.new("Text"))
+    W_FOOTERTXT.Text = string.format("LIR'S MENU v2.0  |  %s", Cap.Identify)
+    W_FOOTERTXT.Size = 11
+    W_FOOTERTXT.Color = Theme.TextDim
+    W_FOOTERTXT.Visible = true
+
+    for i, name in ipairs(TAB_DEFS) do
+        local bg = track(Drawing.new("Square"))
+        bg.Size = Vector2.new(UI.SidebarW, 32)
+        bg.Color = Theme.Sidebar
+        bg.Filled = true
+        bg.Visible = true
+
+        local txt = track(Drawing.new("Text"))
+        txt.Text = name
+        txt.Size = 14
+        txt.Color = Theme.TextDim
+        txt.Visible = true
+
+        UI.Tabs[i] = {
+            bg = bg, txt = txt,
+            relY = (i-1) * 34,
+            w = UI.SidebarW, h = 32,
+        }
+    end
+end
+
+local function makeCheckbox(relX, relY, label, getter, setter)
+    local box = track(Drawing.new("Square"))
+    box.Size = Vector2.new(16, 16)
+    box.Color = Theme.Border
+    box.Thickness = 1
+    box.Filled = true
+    box.Visible = false
+
+    local fill = track(Drawing.new("Square"))
+    fill.Size = Vector2.new(8, 8)
+    fill.Color = Theme.Accent
+    fill.Filled = true
+    fill.Visible = false
+
+    local txt = track(Drawing.new("Text"))
+    txt.Text = label
+    txt.Size = 14
+    txt.Color = Theme.Text
+    txt.Visible = false
+
+    local ctrl = {
+        kind = "checkbox",
+        tab = UI.TabIndex,
+        get = getter, set = setter,
+        relX = relX, relY = relY,
+        w = 280, h = 18,
+        box = box, fill = fill, txt = txt,
+    }
+    table.insert(UI.Controls, ctrl)
+    return ctrl
+end
+
+local function makeSlider(relX, relY, label, minV, maxV, getter, setter)
+    local tr = track(Drawing.new("Square"))
+    tr.Size = Vector2.new(200, 4)
+    tr.Color = Theme.ToggleOff
+    tr.Filled = true
+    tr.Visible = false
+
+    local fill = track(Drawing.new("Square"))
+    fill.Size = Vector2.new(0, 4)
+    fill.Color = Theme.Accent
+    fill.Filled = true
+    fill.Visible = false
+
+    local knob = track(Drawing.new("Circle"))
+    knob.Radius = 6
+    knob.Color = Theme.Accent
+    knob.Filled = true
+    knob.Visible = false
+
+    local lab = track(Drawing.new("Text"))
+    lab.Text = label
+    lab.Size = 13
+    lab.Color = Theme.Text
+    lab.Visible = false
+
+    local valTxt = track(Drawing.new("Text"))
+    valTxt.Size = 13
+    valTxt.Color = Theme.TextDim
+    valTxt.Visible = false
+
+    local ctrl = {
+        kind = "slider",
+        tab = UI.TabIndex,
+        get = getter, set = setter,
+        min = minV, max = maxV,
+        relX = relX, relY = relY,
+        w = 260, h = 32,
+        tr = tr, fill = fill, knob = knob, lab = lab, valTxt = valTxt,
+    }
+    table.insert(UI.Controls, ctrl)
+    return ctrl
+end
+
+local function buildControls()
+    local x = UI.SidebarW + 16
+    local y = 14
+
+    UI.TabIndex = 1
+    makeCheckbox(x, y,      "ESP Ativado",  function() return Config.ESP_Enabled end, function(v) Config.ESP_Enabled = v end)
+    makeCheckbox(x, y + 24, "Caixa",        function() return Config.ESP_Box end, function(v) Config.ESP_Box = v end)
+    makeCheckbox(x, y + 48, "Nome",         function() return Config.ESP_Name end, function(v) Config.ESP_Name = v end)
+    makeCheckbox(x, y + 72, "Distancia",    function() return Config.ESP_Distance end, function(v) Config.ESP_Distance = v end)
+    makeCheckbox(x, y + 96, "Vida",         function() return Config.ESP_Health end, function(v) Config.ESP_Health = v end)
+    makeCheckbox(x, y + 120, "Tracer",      function() return Config.ESP_Tracer end, function(v) Config.ESP_Tracer = v end)
+    makeSlider(x, y + 154, "Distancia Max", 100, 5000, function() return Config.ESP_MaxDistance end, function(v) Config.ESP_MaxDistance = v end)
+
+    UI.TabIndex = 2
+    makeCheckbox(x, y,       "Silent Aim",   function() return Config.SilentAim_Enabled end, function(v) Config.SilentAim_Enabled = v end)
+    makeSlider(x, y + 34,   "FOV",          20, 300, function() return Config.SilentAim_FOV end, function(v) Config.SilentAim_FOV = v end)
+    makeCheckbox(x, y + 74,  "Triggerbot",   function() return Config.Triggerbot_Enabled end, function(v) Config.Triggerbot_Enabled = v end)
+    makeSlider(x, y + 108,  "Delay (ms)",   10, 500, function() return math.floor(Config.Triggerbot_Delay * 1000) end, function(v) Config.Triggerbot_Delay = v / 1000 end)
+
+    UI.TabIndex = 3
+    makeCheckbox(x, y,      "Speed Ativado", function() return Config.Speed_Enabled end, function(v) Config.Speed_Enabled = v end)
+    makeSlider(x, y + 34,   "Velocidade",    16, 200, function() return Config.Speed_Value end, function(v) Config.Speed_Value = v end)
+
+    UI.TabIndex = 4
+    makeCheckbox(x, y,      "Kick Guard",       function() return Config.KickGuard end, function(v) Config.KickGuard = v end)
+    makeCheckbox(x, y + 24, "Log Filter",       function() return Config.LogFilter end, function(v) Config.LogFilter = v end)
+    makeCheckbox(x, y + 48, "Renomear Mochila", function() return Config.BackpackRename end, function(v) Config.BackpackRename = v end)
+
+    UI.TabIndex = 1
+end
+
+local function layout()
+    local X, Y = UI.X, UI.Y
+    local W, H = UI.W, UI.H
+    local TH = UI.TitleH
+
+    W_BG.Position = Vector2.new(X, Y)
+    W_TITLEBAR.Position = Vector2.new(X, Y)
+    W_TITLE.Position = Vector2.new(X + 12, Y + 8)
+    W_CLOSEBG.Position = Vector2.new(X + W - 30, Y + 5)
+    W_CLOSETXT.Position = Vector2.new(X + W - 22, Y + 6)
+    W_SIDEBAR.Position = Vector2.new(X, Y + TH)
+    W_CONTENT.Position = Vector2.new(X + UI.SidebarW, Y + TH)
+    W_FOOTER.Position = Vector2.new(X + UI.SidebarW, Y + H - 20)
+    W_FOOTERTXT.Position = Vector2.new(X + UI.SidebarW + 8, Y + H - 15)
+
+    for i, t in ipairs(UI.Tabs) do
+        t.bg.Position = Vector2.new(X, Y + TH + t.relY)
+        t.txt.Position = Vector2.new(X + 14, Y + TH + t.relY + 7)
+        if i == UI.TabIndex then
+            t.bg.Color = Theme.Window
+            t.txt.Color = Theme.Text
+        else
+            t.bg.Color = Theme.Sidebar
+            t.txt.Color = Theme.TextDim
+        end
+    end
+
+    for _, c in ipairs(UI.Controls) do
+        local x = X + c.relX
+        local y = Y + c.relY
+        local vis = (c.tab == UI.TabIndex)
+
+        if c.kind == "checkbox" then
+            local on = c.get()
+            c.box.Position = Vector2.new(x, y)
+            c.fill.Position = Vector2.new(x + 4, y + 4)
+            c.txt.Position = Vector2.new(x + 24, y - 1)
+            c.box.Color = on and Theme.Accent or Theme.Border
+            c.box.Visible = vis
+            c.txt.Visible = vis
+            c.fill.Visible = vis and on
+        elseif c.kind == "slider" then
+            local v = c.get()
+            local frac = math.clamp((v - c.min) / (c.max - c.min), 0, 1)
+            c.lab.Position = Vector2.new(x, y - 2)
+            c.tr.Position = Vector2.new(x, y + 14)
+            c.fill.Position = Vector2.new(x, y + 14)
+            c.fill.Size = Vector2.new(200 * frac, 4)
+            c.knob.Position = Vector2.new(x + 200 * frac, y + 16)
+            c.valTxt.Position = Vector2.new(x + 210, y - 2)
+            c.valTxt.Text = tostring(math.floor(v))
+            c.lab.Visible = vis
+            c.tr.Visible = vis
+            c.fill.Visible = vis
+            c.knob.Visible = vis
+            c.valTxt.Visible = vis
+        end
+    end
+end
+
+local lastMouse = Vector2.new(0, 0)
+
+local function hit(px, py, rx, ry, w, h)
+    local x = UI.X + rx
+    local y = UI.Y + ry
+    return px >= x and px <= x + w and py >= y and py <= y + h
+end
+
+local function onDown(px, py)
+    if hit(px, py, UI.W - 30, 5, 24, 24) then
+        UI.Closed = true
+        return
+    end
+    if px >= UI.X and px <= UI.X + UI.W and py >= UI.Y and py <= UI.Y + UI.TitleH then
+        UI.Dragging = true
+        UI.DragOff = Vector2.new(px - UI.X, py - UI.Y)
+        return
+    end
+    for i, t in ipairs(UI.Tabs) do
+        if hit(px, py, 0, UI.TitleH + t.relY, t.w, t.h) then
+            UI.TabIndex = i
+            return
+        end
+    end
+    for _, c in ipairs(UI.Controls) do
+        if c.tab == UI.TabIndex and hit(px, py, c.relX, c.relY, c.w, c.h) then
+            if c.kind == "checkbox" then
+                c.set(not c.get())
+                return
+            elseif c.kind == "slider" then
+                UI.DragSlider = c
+                return
+            end
+        end
+    end
+end
+
+local function onUp()
+    UI.Dragging = false
+    UI.DragSlider = nil
+end
+
+local function onMove(px, py)
+    if UI.Dragging then
+        UI.X = px - UI.DragOff.X
+        UI.Y = py - UI.DragOff.Y
+    end
+    if UI.DragSlider then
+        local c = UI.DragSlider
+        local relX = px - (UI.X + c.relX)
+        local frac = math.clamp(relX / 200, 0, 1)
+        c.set(c.min + (c.max - c.min) * frac)
+    end
+end
+
+local function cleanupUI()
+    UI.Closed = true
+    for _, obj in ipairs(UI.All) do
+        if obj and obj.Remove then pcall(function() obj:Remove() end) end
+    end
+    UI.All = {}
+    for _, o in pairs(ESP.Objects) do
+        for _, obj in pairs(o) do
+            if obj and obj.Remove then pcall(function() obj:Remove() end) end
+        end
+    end
+    ESP.Objects = {}
+end
+
+_G.__LIRS_MENU_CLEANUP = cleanupUI
+
+-- ════════════════════════════════════════════════
+-- 11. INICIALIZAÇÃO
+-- ════════════════════════════════════════════════
+buildBase()
+buildControls()
+
+initKickGuard()
+initLogFilter()
+initSilentAim()
+startTriggerbot()
+renameBackpack()
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if UI.Closed then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        onDown(lastMouse.X, lastMouse.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        onUp()
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if UI.Closed then return end
+    lastMouse = UserInputService:GetMouseLocation()
+    onMove(lastMouse.X, lastMouse.Y)
+    layout()
+    if Config.ESP_Enabled then updateESP() else
+        for _, o in pairs(ESP.Objects) do
+            for _, obj in pairs(o) do
+                if obj then obj.Visible = false end
+            end
+        end
+    end
+    updateSpeed()
+end)
+
+task.spawn(function()
+    while not UI.Closed do
+        task.wait(2)
+        renameBackpack()
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p) removeESP(p) end)
+
+print(string.format("[LIR'S MENU] v2.0 iniciado. Executor: %s | HookFunction: %s | GetRawMeta: %s | KickGuard: %s",
+    Cap.Identify, tostring(Cap.HookFunction), tostring(Cap.GetRawMeta),
+    KickGuardState.Active and "ON" or "OFF"))
